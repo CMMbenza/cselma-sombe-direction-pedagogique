@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['add_journal'])) {
             $piece_jointe = null;
             if (isset($_FILES['piece_jointe']) && $_FILES['piece_jointe']['error'] === UPLOAD_ERR_OK) {
-                $uploadDir = dirname(__DIR__, 2) . '/uploads/attachement_journal_de_class/';
+                $uploadDir = dirname(__DIR__, 2) . '/../../uploads/attachement_journal_de_class/';
                 if (!is_dir($uploadDir)) {
                     mkdir($uploadDir, 0755, true);
                 }
@@ -54,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $currentFile = $stmtFile->fetchColumn();
 
             if (isset($_FILES['piece_jointe']) && $_FILES['piece_jointe']['error'] === UPLOAD_ERR_OK) {
-                $uploadDir = dirname(__DIR__, 2) . '/uploads/attachement_journal_de_class/';
+                $uploadDir = dirname(__DIR__, 2) . '/../../uploads/attachement_journal_de_class/';
                 if (!is_dir($uploadDir)) {
                     mkdir($uploadDir, 0755, true);
                 }
@@ -104,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (isset($_FILES['resume_piece_jointe']) && $_FILES['resume_piece_jointe']['error'] === UPLOAD_ERR_OK) {
-            $uploadDir = dirname(__DIR__, 1) . '/uploads/attachement_resume_cours/';
+            $uploadDir = dirname(__DIR__, 1) . '/../../uploads/attachement_resume_cours/';
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
             }
@@ -139,7 +139,7 @@ if ($action === 'delete_resume' && $id > 0) {
     $stmtFile->execute([$id]);
     $fileToDelete = $stmtFile->fetchColumn();
     if ($fileToDelete) {
-        $path = dirname(__DIR__, 1) . '/uploads/attachement_resume_cours/' . $fileToDelete;
+        $path = dirname(__DIR__, 1) . '/../../uploads/attachement_resume_cours/' . $fileToDelete;
         if (file_exists($path)) {
             unlink($path);
         }
@@ -216,7 +216,7 @@ if ($action === 'delete' && $id > 0) {
     $stmtFile->execute([$id]);
     $fileToDelete = $stmtFile->fetchColumn();
     if ($fileToDelete) {
-        $pathJ = dirname(__DIR__, 2) . '/uploads/attachement_journal_de_class/' . $fileToDelete;
+        $pathJ = dirname(__DIR__, 2) . '/../../uploads/attachement_journal_de_class/' . $fileToDelete;
         if (file_exists($pathJ)) {
             unlink($pathJ);
         }
@@ -227,7 +227,7 @@ if ($action === 'delete' && $id > 0) {
     $resData = $stmtResFile->fetch(PDO::FETCH_ASSOC);
     if ($resData) {
         if ($resData['piece_jointe']) {
-            $pathR = dirname(__DIR__, 1) . '/uploads/attachement_resume_cours/' . $resData['piece_jointe'];
+            $pathR = dirname(__DIR__, 1) . '/../../uploads/attachement_resume_cours/' . $resData['piece_jointe'];
             if (file_exists($pathR)) {
                 unlink($pathR);
             }
@@ -242,15 +242,53 @@ if ($action === 'delete' && $id > 0) {
 }
 
 // --- DONNÉES DE BASE ---
-// --- DONNÉES DE BASE ---
 $profs   = $pdo->query("SELECT id, CONCAT(nom, ' ', prenom) AS nom_complet FROM agent ORDER BY nom")->fetchAll();
-$classes = $pdo->query("SELECT classe.id, CONCAT(classe.description ,' ', IFNULL(cy.description, '')) AS description FROM classe LEFT JOIN cycle cy ON cy.id = classe.cycle ORDER BY description")->fetchAll();
+
+// Récupération des classes avec informations de cycle pour le regroupement
+$classesRaw = $pdo->query("
+    SELECT classe.id, 
+           CONCAT(classe.description, ' ' ,cy.description) AS classe_nom, 
+           IFNULL(cy.description, 'Autres') AS cycle_nom 
+    FROM classe 
+    LEFT JOIN cycle cy ON cy.id = classe.cycle 
+    ORDER BY classe.description
+")->fetchAll(PDO::FETCH_ASSOC);
+
+// Regroupement temporaire des classes par libellé du cycle
+$rawGroups = [];
+foreach ($classesRaw as $cl) {
+    $rawGroups[$cl['cycle_nom']][] = $cl;
+}
+
+// Ordre personnalisé imposé
+$ordreOrdreCycles = [
+    'MATERNELLE',
+    'PRIMAIRE',
+    'SECONDAIRE (EB)',
+    'HUMANITE'
+];
+
+$classesByCycle = [];
+
+// 1. Ajouter les cycles selon l'ordre personnalisé souhaité
+foreach ($ordreOrdreCycles as $targetCycle) {
+    foreach ($rawGroups as $cycleName => $clsList) {
+        if (mb_strtoupper(trim($cycleName)) === mb_strtoupper(trim($targetCycle))) {
+            $classesByCycle[$cycleName] = $clsList;
+            unset($rawGroups[$cycleName]);
+        }
+    }
+}
+
+// 2. Ajouter les cycles restants éventuels à la suite
+foreach ($rawGroups as $cycleName => $clsList) {
+    $classesByCycle[$cycleName] = $clsList;
+}
 
 $selected_classe = isset($_GET['classe_id']) ? (int)$_GET['classe_id'] : 0;
 
 $cours = $pdo->query("SELECT id, intitule, classe_id FROM cours ORDER BY intitule ASC")->fetchAll(PDO::FETCH_ASSOC);
 
-// $selected_classe = isset($_GET['classe_id']) ? (int)$_GET['classe_id'] : 0;
 $statut_filter   = $_GET['statut'] ?? '';
 
 if ($statut_filter === 'en_attente' || $statut_filter === 'en attente') {
@@ -284,14 +322,12 @@ if (!empty($single_date)) {
         $params[] = $date_fin;
     }
 } elseif ($view_all) {
-    // VOIR TOUT : Du jour J jusqu'aux jours passés
     $where[]  = "j.jour_date <= ?";
     $params[] = $today;
 } elseif ($statut_filter === 'en attente') {
     $where[]  = "j.jour_date <= ?";
     $params[] = $today;
 } else {
-    // Par défaut : Uniquement aujourd'hui
     $where[]  = "j.jour_date = ?";
     $params[] = $today;
 }
@@ -356,25 +392,57 @@ require_once __DIR__ . '/../layout/navbar.php';
     </div>
     <?php endif; ?>
 
-    <div class="row g-2 mb-4">
+    <!-- NAVIGATION RAPIDE EN ACCORDÉON PAR CYCLE -->
+    <div class="mb-4">
         <?php $statut_param = !empty($statut_filter) ? '&statut=' . urlencode($statut_filter) : ''; ?>
-        <div class="col-lg-2 col-md-3 col-6">
+        <div class="mb-3">
             <a href="index.php?classe_id=0<?= $statut_param ?>#tableauResume"
-                class="card border-0 shadow-sm rounded-3 text-decoration-none text-center p-3 transition-all <?= ($selected_classe === 0) ? 'bg-primary text-white' : 'bg-white text-dark' ?>">
-                <div class="small fw-semibold text-uppercase tracking-wider opacity-75">Vue Générale</div>
-                <div class="fs-6 fw-bold mt-1">🏫 Toutes les classes</div>
+                class="btn <?= ($selected_classe === 0) ? 'btn-primary' : 'btn-outline-primary' ?> rounded-pill px-4 py-2 fw-bold shadow-sm">
+                🏫 Vue Générale (Toutes les classes)
             </a>
         </div>
-        <?php foreach ($classes as $cl): ?>
-        <?php $isActive = ($selected_classe === (int)$cl['id']); ?>
-        <div class="col-lg-2 col-md-3 col-6">
-            <a href="?classe_id=<?= $cl['id'] ?><?= $statut_param ?>#tableauResume"
-                class="card border-0 shadow-sm rounded-3 text-decoration-none text-center p-3 transition-all <?= $isActive ? 'bg-primary text-white' : 'bg-white text-dark' ?>">
-                <div class="small fw-semibold text-uppercase tracking-wider opacity-75">Classe</div>
-                <div class="fs-6 fw-bold mt-1">🏫 <?= htmlspecialchars($cl['description']) ?></div>
-            </a>
+
+        <div class="accordion shadow-sm rounded-4 overflow-hidden" id="accordionCycles">
+            <?php 
+            $indexAcc = 0;
+            foreach ($classesByCycle as $cycleName => $clsList): 
+                $indexAcc++;
+                $collapseId = "collapseCycle" . $indexAcc;
+                $headingId = "headingCycle" . $indexAcc;
+                
+                // Déterminer si ce cycle contient la classe active pour l'ouvrir par défaut
+                $hasActiveClasse = false;
+                foreach ($clsList as $cl) {
+                    if ($selected_classe === (int)$cl['id']) {
+                        $hasActiveClasse = true;
+                        break;
+                    }
+                }
+            ?>
+            <div class="accordion-item border-0 border-bottom">
+                <h2 class="accordion-header" id="<?= $headingId ?>">
+                    <button class="accordion-button <?= $hasActiveClasse ? '' : 'collapsed' ?> fw-bold text-dark bg-light" type="button" data-bs-toggle="collapse" data-bs-target="#<?= $collapseId ?>" aria-expanded="<?= $hasActiveClasse ? 'true' : 'false' ?>" aria-controls="<?= $collapseId ?>">
+                        🎓 Cycle : <?= htmlspecialchars($cycleName) ?> <span class="badge bg-secondary ms-2 rounded-pill"><?= count($clsList) ?> classes</span>
+                    </button>
+                </h2>
+                <div id="<?= $collapseId ?>" class="accordion-collapse collapse <?= $hasActiveClasse ? 'show' : '' ?>" aria-labelledby="<?= $headingId ?>" data-bs-parent="#accordionCycles">
+                    <div class="accordion-body bg-white p-3">
+                        <div class="row g-2">
+                            <?php foreach ($clsList as $cl): ?>
+                            <?php $isActive = ($selected_classe === (int)$cl['id']); ?>
+                            <div class="col-lg-2 col-md-3 col-6">
+                                <a href="?classe_id=<?= $cl['id'] ?><?= $statut_param ?>#tableauResume"
+                                    class="card border-0 shadow-sm rounded-3 text-decoration-none text-center p-3 transition-all <?= $isActive ? 'bg-primary text-white' : 'bg-light text-dark' ?>">
+                                    <div class="fs-6 fw-bold"><?= htmlspecialchars($cl['classe_nom']) ?></div>
+                                </a>
+                            </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <?php endforeach; ?>
         </div>
-        <?php endforeach; ?>
     </div>
 
     <div class="card border-0 shadow-sm rounded-4 mb-4 bg-white">
@@ -385,11 +453,15 @@ require_once __DIR__ . '/../layout/navbar.php';
                         <label class="form-label small fw-bold text-secondary">Classe :</label>
                         <select name="classe_id" class="form-select rounded-3 border-light-subtle">
                             <option value="0">Toutes les classes</option>
-                            <?php foreach ($classes as $cl): ?>
-                            <option value="<?= $cl['id'] ?>"
-                                <?= $selected_classe === (int)$cl['id'] ? 'selected' : '' ?>>
-                                <?= htmlspecialchars($cl['description']) ?>
-                            </option>
+                            <?php foreach ($classesByCycle as $cycleName => $clsList): ?>
+                            <optgroup label="<?= htmlspecialchars($cycleName) ?>">
+                                <?php foreach ($clsList as $cl): ?>
+                                <option value="<?= $cl['id'] ?>"
+                                    <?= $selected_classe === (int)$cl['id'] ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($cl['classe_nom']) ?>
+                                </option>
+                                <?php endforeach; ?>
+                            </optgroup>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -658,8 +730,12 @@ require_once __DIR__ . '/../layout/navbar.php';
                 <div class="col-md-4">
                     <label class="form-label fw-bold small text-secondary">Classe :</label>
                     <select name="classe_id" id="edit_classe" class="form-select rounded-3" required>
-                        <?php foreach($classes as $c): ?>
-                        <option value="<?= $c['id'] ?>"><?= htmlspecialchars($c['description']) ?></option>
+                        <?php foreach($classesByCycle as $cycleName => $clsList): ?>
+                        <optgroup label="<?= htmlspecialchars($cycleName) ?>">
+                            <?php foreach($clsList as $c): ?>
+                            <option value="<?= $c['id'] ?>"><?= htmlspecialchars($c['classe_nom']) ?></option>
+                            <?php endforeach; ?>
+                        </optgroup>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -761,22 +837,6 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// document.addEventListener('DOMContentLoaded', function() {
-//     const editButtons = document.querySelectorAll('.edit-btn');
-//     editButtons.forEach(button => {
-//         button.addEventListener('click', function() {
-//             document.getElementById('edit_id').value = this.dataset.id;
-//             document.getElementById('edit_date').value = this.dataset.date;
-//             document.getElementById('edit_prof').value = this.dataset.prof;
-//             document.getElementById('edit_classe').value = this.dataset.classe;
-//             document.getElementById('edit_cours').value = this.dataset.cours;
-//             document.getElementById('edit_matieres').value = this.dataset.matieres;
-//             document.getElementById('edit_note').value = this.dataset.note;
-//             document.getElementById('edit_statut').value = this.dataset.statut;
-//         });
-//     });
-// });
-
 function openResumeModal(data) {
     const resumeId = data.resume_id || 0;
     document.getElementById('res_resume_id').value = resumeId;
@@ -802,7 +862,7 @@ function openResumeModal(data) {
 
     const fileContainer = document.getElementById('res_file_container');
     if (data.resume_piece_jointe) {
-        fileContainer.innerHTML = '<a href="../uploads/attachement_resume_cours/' + encodeURIComponent(data
+        fileContainer.innerHTML = '<a href="../../uploads/attachement_resume_cours/' + encodeURIComponent(data
                 .resume_piece_jointe) +
             '" target="_blank" class="btn btn-sm btn-outline-primary w-100 fw-bold rounded-3">📄 Fichier joint à la leçon (Ouvrir)</a>';
     } else {

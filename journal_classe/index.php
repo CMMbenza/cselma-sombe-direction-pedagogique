@@ -17,13 +17,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // --- CRÉATION / MODIFICATION JOURNAL ---
     if (isset($_POST['add_journal']) || isset($_POST['edit_journal'])) {
-        $prof_id   = (int)$_POST['prof_id'];
-        $classe_id = (int)$_POST['classe_id'];
-        $cours_id  = (int)$_POST['cours_id'];
-        $jour_date = $_POST['jour_date'];
-        $matieres  = trim($_POST['matieres']);
-        $note      = trim($_POST['note'] ?? '');
-        $statut    = $_POST['statut'] ?? 'valider';
+        $prof_id          = (int)$_POST['prof_id'];
+        $classe_id        = (int)$_POST['classe_id'];
+        $cours_id         = (int)$_POST['cours_id'];
+        $jour_date        = $_POST['jour_date'];
+        $numero_fiche     = trim($_POST['numero_fiche'] ?? '');
+        $methode          = trim($_POST['methode'] ?? '');
+        $matieres         = trim($_POST['matieres']);
+        $note             = trim($_POST['note'] ?? '');
+        $observation_prof = trim($_POST['observation_prof'] ?? '');
+        $statut           = $_POST['statut'] ?? 'valider';
 
         if (isset($_POST['add_journal'])) {
             $piece_jointe = null;
@@ -39,10 +42,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $stmt = $pdo->prepare("
-                INSERT INTO journal_classe (jour_date, prof_id, classe_id, cours_id, anneScolaire, matieres, note, piece_jointe, statut)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO journal_classe (jour_date, prof_id, classe_id, cours_id, anneScolaire, numero_fiche, methode, matieres, note, observation_prof, piece_jointe, statut)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
-            $stmt->execute([$jour_date, $prof_id, $classe_id, $cours_id, $currentYear, $matieres, $note, $piece_jointe, $statut]);
+            $stmt->execute([$jour_date, $prof_id, $classe_id, $cours_id, $currentYear, $numero_fiche, $methode, $matieres, $note, $observation_prof, $piece_jointe, $statut]);
             header("Location: index.php?classe_id=$classe_id&msg=added");
             exit();
         }
@@ -69,10 +72,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt = $pdo->prepare("
                 UPDATE journal_classe 
-                SET jour_date = ?, prof_id = ?, classe_id = ?, cours_id = ?, matieres = ?, note = ?, piece_jointe = ?, statut = ?
+                SET jour_date = ?, prof_id = ?, classe_id = ?, cours_id = ?, numero_fiche = ?, methode = ?, matieres = ?, note = ?, observation_prof = ?, piece_jointe = ?, statut = ?
                 WHERE id = ?
             ");
-            $stmt->execute([$jour_date, $prof_id, $classe_id, $cours_id, $matieres, $note, $currentFile, $statut, $edit_id]);
+            $stmt->execute([$jour_date, $prof_id, $classe_id, $cours_id, $numero_fiche, $methode, $matieres, $note, $observation_prof, $currentFile, $statut, $edit_id]);
             header("Location: index.php?classe_id=$classe_id&msg=updated");
             exit();
         }
@@ -599,11 +602,17 @@ require_once __DIR__ . '/../layout/navbar.php';
                         <td>
                             <div class="btn-group shadow-sm rounded-3 overflow-hidden" role="group">
                                 <button type="button" class="btn btn-sm btn-light border edit-btn"
-                                    data-bs-toggle="modal" data-bs-target="#editModal" data-id="<?= $j['id'] ?>"
-                                    data-date="<?= $j['jour_date'] ?>" data-prof="<?= $j['prof_id'] ?>"
-                                    data-classe="<?= $j['classe_id'] ?>" data-cours="<?= $j['cours_id'] ?>"
+                                    data-bs-toggle="modal" data-bs-target="#editModal" 
+                                    data-id="<?= $j['id'] ?>"
+                                    data-date="<?= $j['jour_date'] ?>" 
+                                    data-prof="<?= $j['prof_id'] ?>"
+                                    data-classe="<?= $j['classe_id'] ?>" 
+                                    data-cours="<?= $j['cours_id'] ?>"
+                                    data-numero_fiche="<?= htmlspecialchars($j['numero_fiche'] ?? '') ?>"
+                                    data-methode="<?= htmlspecialchars($j['methode'] ?? '') ?>"
                                     data-matieres="<?= htmlspecialchars($j['matieres']) ?>"
                                     data-note="<?= htmlspecialchars($j['note'] ?? '') ?>"
+                                    data-observation_prof="<?= htmlspecialchars($j['observation_prof'] ?? '') ?>"
                                     data-statut="<?= $j['statut'] ?>">✏️</button>
                                 <?php if ($j['statut'] !== 'valider'): ?>
                                 <a href="index.php?action=change_statut&id=<?= $j['id'] ?>&new_statut=valider&classe_id=<?= $selected_classe ?><?= $statut_param ?>"
@@ -755,6 +764,16 @@ require_once __DIR__ . '/../layout/navbar.php';
                         <option value="rejeter">❌ Rejeté</option>
                     </select>
                 </div>
+
+                <div class="col-md-6">
+                    <label class="form-label fw-bold small text-secondary">Numéro de fiche :</label>
+                    <input type="text" name="numero_fiche" id="edit_numero_fiche" class="form-control rounded-3">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label fw-bold small text-secondary">Méthode :</label>
+                    <input type="text" name="methode" id="edit_methode" class="form-control rounded-3">
+                </div>
+
                 <div class="col-12">
                     <label class="form-label fw-bold small text-secondary">Sujet / Leçon dispensée :</label>
                     <textarea name="matieres" id="edit_matieres" class="form-control rounded-3" rows="3"
@@ -763,6 +782,10 @@ require_once __DIR__ . '/../layout/navbar.php';
                 <div class="col-12">
                     <label class="form-label fw-bold small text-secondary">Remarques / Observations :</label>
                     <textarea name="note" id="edit_note" class="form-control rounded-3" rows="2"></textarea>
+                </div>
+                <div class="col-12">
+                    <label class="form-label fw-bold small text-secondary">Observation du professeur :</label>
+                    <textarea name="observation_prof" id="edit_observation_prof" class="form-control rounded-3" rows="2"></textarea>
                 </div>
                 <div class="col-12">
                     <label class="form-label fw-bold small text-secondary">Remplacer la pièce jointe (facultatif)
@@ -820,12 +843,18 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('edit_date').value = data.date;
             document.getElementById('edit_prof').value = data.prof;
             document.getElementById('edit_classe').value = data.classe;
+            document.getElementById('edit_numero_fiche').value = data.numero_fiche || '';
+            document.getElementById('edit_methode').value = data.methode || '';
             document.getElementById('edit_matieres').value = data.matieres;
-            document.getElementById('edit_note').value = data.note;
+            document.getElementById('edit_note').value = data.note || '';
+            document.getElementById('edit_observation_prof').value = data.observation_prof || '';
             document.getElementById('edit_statut').value = data.statut;
 
-            // Filtre la liste pour n'afficher QUE les cours de la classe de la ligne choisie
+            // Remplir et forcer le cours exact avec un léger délai pour stabiliser le rendu du modal
             filtrerEtSelectionnerCours(data.classe, data.cours);
+            setTimeout(() => {
+                selectCours.value = data.cours;
+            }, 50);
         });
     });
 

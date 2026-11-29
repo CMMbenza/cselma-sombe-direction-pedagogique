@@ -47,7 +47,7 @@ $csrf = (string)$_SESSION['_csrf'];
 function post_str(string $k): string { return trim((string)($_POST[$k] ?? '')); }
 
 /* =====================================================
-   Charger les destinataires (profs + élèves)
+   Charger les destinataires (profs + élèves + users)
    => on construit un tableau unifié pour l'autocomplete
 ===================================================== */
 $destList = []; // {id, label, type}
@@ -77,6 +77,23 @@ try {
       'id'    => $id,
       'type'  => 'eleve',
       'label' => 'ÉLÈVE — '.($nm ?: ('Élève #'.$id)),
+    ];
+  }
+
+  // Comptes utilisateurs (table users)
+  $st3 = $pdo->query("SELECT id, username, email, role FROM users ORDER BY username");
+  $usrs = $st3 ? $st3->fetchAll(PDO::FETCH_ASSOC) : [];
+  foreach ($usrs as $u) {
+    $id = (int)($u['id'] ?? 0);
+    if ($id <= 0) continue;
+    $uname = trim((string)($u['username'] ?? ''));
+    $urole = trim((string)($u['role'] ?? ''));
+    $uemail = trim((string)($u['email'] ?? ''));
+    $parts = array_filter([$uname ?: ('User #'.$id), $urole ? '['.$urole.']' : '', $uemail]);
+    $destList[] = [
+      'id'    => $id,
+      'type'  => 'user',
+      'label' => 'USER — '.implode(' ', $parts),
     ];
   }
 } catch (Throwable $e) {
@@ -110,14 +127,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $error = "Veuillez choisir un destinataire (utilisateur) pour l'envoi particulier.";
     } else {
 
-      // (Optionnel) vérifier que dest_id existe bien dans agent OU eleve quand dest_type=user
+      // Vérifier que dest_id existe dans agent, eleve OU users quand dest_type=user
       if ($dest_type === 'user') {
         $ok = false;
 
-        // agent ?
-        $st = $pdo->prepare("SELECT id FROM agent WHERE id = :id LIMIT 1");
+        // users ?
+        $st = $pdo->prepare("SELECT id FROM users WHERE id = :id LIMIT 1");
         $st->execute([':id' => $dest_id]);
         if ($st->fetch()) $ok = true;
+
+        // agent ?
+        if (!$ok) {
+          $st = $pdo->prepare("SELECT id FROM agent WHERE id = :id LIMIT 1");
+          $st->execute([':id' => $dest_id]);
+          if ($st->fetch()) $ok = true;
+        }
 
         // eleve ?
         if (!$ok) {
@@ -127,7 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$ok) {
-          $error = "Destinataire introuvable (prof/élève).";
+          $error = "Destinataire introuvable (utilisateur/prof/élève).";
         }
       }
 
@@ -217,7 +241,7 @@ require_once __DIR__ . '/../layout/navbar.php';
             <input type="text"
                    id="dest_query"
                    class="form-control"
-                   placeholder="Tape un nom... (ex : Jean, Mbenza...)"
+                   placeholder="Tape un nom, username, rôle ou email..."
                    value="<?= e($_POST['dest_label'] ?? '') ?>">
 
             <!-- on envoie l'id au serveur -->
@@ -229,7 +253,7 @@ require_once __DIR__ . '/../layout/navbar.php';
             <div class="list-group mt-2" id="dest_results" style="display:none; max-height: 240px; overflow:auto;"></div>
 
             <div class="form-text">
-              Clique sur un résultat pour sélectionner. (PROF — ... / ÉLÈVE — ...)
+              Clique sur un résultat pour sélectionner. (USER — ... / PROF — ... / ÉLÈVE — ...)
             </div>
 
             <div class="small mt-2" id="dest_selected" style="display:none;">
@@ -327,7 +351,6 @@ function escapeHtml(s){
 
   let t = null;
   input.addEventListener('input', () => {
-    // dès qu'on retape, on invalide l'id si le texte ne correspond plus
     document.getElementById('dest_id').value = '0';
     document.getElementById('dest_selected').style.display = 'none';
 
@@ -344,7 +367,6 @@ function escapeHtml(s){
     }, 80);
   });
 
-  // cacher la liste si clic ailleurs
   document.addEventListener('click', (ev) => {
     const within = ev.target.closest('#user_block');
     if(!within){
@@ -352,7 +374,6 @@ function escapeHtml(s){
     }
   });
 
-  // si on est revenu après erreur POST et dest_id existe, afficher "sélectionné"
   const existingId = parseInt(document.getElementById('dest_id').value || '0', 10);
   const existingLabel = document.getElementById('dest_label').value || '';
   if(existingId > 0 && existingLabel){

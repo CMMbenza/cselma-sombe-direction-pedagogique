@@ -46,12 +46,14 @@ $rows   = [];
 /* =====================================================
    Helpers UI
 ===================================================== */
-function dest_label(string $type, ?int $id): string {
+function dest_label(string $type, ?int $id, array $userNames = []): string {
   return match ($type) {
     'tous'   => 'Tous',
     'profs'  => 'Professeurs',
     'eleves' => 'Élèves',
-    'user'   => 'Utilisateur #' . (int)$id,
+    'user'   => ($id !== null && isset($userNames[$id]) && $userNames[$id] !== '')
+      ? $userNames[$id]
+      : 'Utilisateur #' . (int)$id,
     default  => $type,
   };
 }
@@ -75,23 +77,30 @@ function sender_role_label(string $role): string {
 
 /* =====================================================
    Charger noms expéditeurs
-   - directeur/prof -> table agent
+   - directeur -> table users uniquement
+   - prof -> table agent
    - eleve -> table eleve
 ===================================================== */
 function load_sender_names(PDO $pdo, array $rows): array {
   $agentIds = [];
   $eleveIds = [];
+  $userIds  = [];
 
   foreach ($rows as $r) {
     $sid = (int)($r['sender_id'] ?? 0);
     $role = (string)($r['sender_role'] ?? '');
     if ($sid <= 0) continue;
 
-    if ($role === 'eleve') $eleveIds[$sid] = true;
-    else $agentIds[$sid] = true;
+    if ($role === 'directeur') {
+      $userIds[$sid] = true;
+    } elseif ($role === 'eleve') {
+      $eleveIds[$sid] = true;
+    } else {
+      $agentIds[$sid] = true;
+    }
   }
 
-  $names = ['agent'=>[], 'eleve'=>[]];
+  $names = ['agent'=>[], 'eleve'=>[], 'user'=>[]];
 
   if ($agentIds) {
     $ids = array_keys($agentIds);
@@ -115,7 +124,47 @@ function load_sender_names(PDO $pdo, array $rows): array {
     }
   }
 
+  if ($userIds) {
+    $ids = array_keys($userIds);
+    $place = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $pdo->prepare("SELECT id, username, role FROM users WHERE id IN ($place)");
+    $stmt->execute($ids);
+    while ($u = $stmt->fetch(PDO::FETCH_ASSOC)) {
+      $id = (int)$u['id'];
+      $uname = trim((string)($u['username'] ?? ''));
+      $urole = trim((string)($u['role'] ?? ''));
+      $names['user'][$id] = $uname . ($urole !== '' ? ' ['.$urole.']' : '');
+    }
+  }
+
   return $names;
+}
+
+/* =====================================================
+   Charger noms destinataires (dest_type = 'user')
+===================================================== */
+function load_user_dest_names(PDO $pdo, array $rows): array {
+  $idsMap = [];
+  foreach ($rows as $r) {
+    if (($r['dest_type'] ?? '') === 'user' && !empty($r['dest_id'])) {
+      $idsMap[(int)$r['dest_id']] = true;
+    }
+  }
+  if (!$idsMap) return [];
+
+  $ids = array_keys($idsMap);
+  $place = implode(',', array_fill(0, count($ids), '?'));
+  $stmt = $pdo->prepare("SELECT id, username, role FROM users WHERE id IN ($place)");
+  $stmt->execute($ids);
+
+  $destNames = [];
+  while ($u = $stmt->fetch(PDO::FETCH_ASSOC)) {
+    $id = (int)$u['id'];
+    $uname = trim((string)($u['username'] ?? ''));
+    $urole = trim((string)($u['role'] ?? ''));
+    $destNames[$id] = ($uname !== '' ? $uname : 'Utilisateur #'.$id) . ($urole !== '' ? ' ['.$urole.']' : '');
+  }
+  return $destNames;
 }
 
 /* =====================================================
@@ -171,9 +220,10 @@ try {
 }
 
 /* =====================================================
-   Noms auteurs
+   Noms auteurs & destinataires users
 ===================================================== */
-$senderNames = $rows ? load_sender_names($pdo, $rows) : ['agent'=>[], 'eleve'=>[]];
+$senderNames = $rows ? load_sender_names($pdo, $rows) : ['agent'=>[], 'eleve'=>[], 'user'=>[]];
+$userDestNames = ($tab === 'envoye' && $rows) ? load_user_dest_names($pdo, $rows) : [];
 
 require_once __DIR__ . '/../layout/header.php';
 require_once __DIR__ . '/../layout/navbar.php';
@@ -241,13 +291,16 @@ require_once __DIR__ . '/../layout/navbar.php';
             if (mb_strlen(strip_tags((string)$r['contenu']), 'UTF-8') > 120) $preview .= '…';
 
             if ($tab === 'envoye') {
-              $label = dest_label((string)$r['dest_type'], $r['dest_id'] !== null ? (int)$r['dest_id'] : null);
+              $label = dest_label((string)$r['dest_type'], $r['dest_id'] !== null ? (int)$r['dest_id'] : null, $userDestNames);
               $badge = dest_badge((string)$r['dest_type']);
             } else {
               $srole = (string)$r['sender_role'];
               $sid   = (int)$r['sender_id'];
 
-              if ($srole === 'eleve') {
+              if ($srole === 'directeur') {
+                $nm = $senderNames['user'][$sid] ?? ('Utilisateur #'.$sid);
+                $label = $nm . ' (' . sender_role_label($srole) . ')';
+              } elseif ($srole === 'eleve') {
                 $nm = $senderNames['eleve'][$sid] ?? ('Élève #'.$sid);
                 $label = $nm . ' (Élève)';
               } else {
